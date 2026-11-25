@@ -2,12 +2,16 @@ use std::{
     ffi::{c_int, c_uchar},
     marker::PhantomData,
     rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
 };
 use thiserror::Error;
 
 /// Represents errors that can occur when interacting with the lid sensor.
 #[derive(Error, Debug)]
 pub enum SensorError {
+    #[error("lid sensor is already open")]
+    AlreadyOpen,
+
     #[error("lid sensor initialization failed")]
     InitFailed,
 
@@ -24,6 +28,8 @@ unsafe extern "C" {
     fn LidSensorGetAngle() -> c_int;
 }
 
+static SENSOR_IN_USE: AtomicBool = AtomicBool::new(false);
+
 const LID_ANGLE_ERROR: i32 = -1;
 
 #[derive(Debug)]
@@ -36,7 +42,11 @@ impl LidSensor {
     ///
     /// Returns an error if the sensor could not be initialized.
     pub fn new() -> Result<Self, SensorError> {
+        SENSOR_IN_USE
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map_err(|_| SensorError::AlreadyOpen)?;
         if unsafe { LidSensorInit() == 0 } {
+            SENSOR_IN_USE.store(false, Ordering::Release);
             Err(SensorError::InitFailed)
         } else {
             Ok(Self { _not_thread_safe: PhantomData })
@@ -64,5 +74,47 @@ impl Drop for LidSensor {
         unsafe {
             LidSensorClose();
         }
+        SENSOR_IN_USE.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    static AVAILABLE: AtomicBool = AtomicBool::new(false);
+
+    #[unsafe(export_name = "LidSensorInit")]
+    extern "C" fn init() -> u8 {
+        let available = AVAILABLE.load(Ordering::Relaxed);
+        OPEN.store(available, Ordering::Relaxed);
+        u8::from(available)
+    }
+
+    #[unsafe(export_name = "LidSensorGetAngle")]
+    extern "C" fn angle() -> i32 {
+        if OPEN.load(Ordering::Relaxed) { 90 } else { -1 }
+    }
+
+    #[unsafe(export_name = "LidSensorClose")]
+    extern "C" fn close() {
+        OPEN.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn only_one_sensor_owns_the_device_until_drop() {
+        assert!(matches!(LidSensor::new(), Err(SensorError::InitFailed)));
+        AVAILABLE.store(true, Ordering::Relaxed);
+        let mut sensor = LidSensor::new().unwrap();
+        std::thread::spawn(|| {
+            assert!(matches!(LidSensor::new(), Err(SensorError::AlreadyOpen)))
+        })
+        .join()
+        .unwrap();
+        assert_eq!(sensor.get_angle().unwrap(), 90);
+        drop(sensor);
+        assert!(!OPEN.load(Ordering::Relaxed));
+        assert!(LidSensor::new().is_ok());
     }
 }

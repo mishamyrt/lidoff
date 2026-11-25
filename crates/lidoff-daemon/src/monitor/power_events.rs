@@ -3,7 +3,6 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use super::effects::prepare_display_state_for_sleep;
-use super::persistence::persist_recovery_state;
 use super::state::{SharedMonitorState, lock_state};
 
 struct PowerState {
@@ -36,8 +35,7 @@ pub(super) extern "C" fn handle_will_sleep(_context: *mut std::ffi::c_void) {
         state.last_lid_state = None;
         state.below_threshold_streak = 0;
     }
-    prepare_display_state_for_sleep(shared_state, false);
-    persist_recovery_state(shared_state, &power_state.recovery_cache_dir);
+    prepare_display_state_for_sleep(shared_state, false, &power_state.recovery_cache_dir);
 }
 
 pub(super) extern "C" fn handle_did_wake(_context: *mut std::ffi::c_void) {

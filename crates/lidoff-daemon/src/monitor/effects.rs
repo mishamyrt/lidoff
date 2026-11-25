@@ -8,7 +8,7 @@ use lidoff_display::{
 };
 use lidoff_power::{Caffeinate, CaffeinateError};
 
-use super::persistence::persist_recovery_state;
+use super::persistence::{persist_changed_recovery_state, persist_recovery_state};
 use super::state::{MonitorAction, MonitorState, SharedMonitorState, lock_state};
 use crate::logging;
 
@@ -26,7 +26,7 @@ pub(super) fn execute_monitor_action(
     action: MonitorAction,
     recovery_cache_dir: &Path,
 ) {
-    if action == MonitorAction::None {
+    if action == MonitorAction::None && lock_state(shared_state).persisted_recovery.is_some() {
         return;
     }
 
@@ -43,18 +43,20 @@ fn execute_monitor_action_locked(
     recovery_cache_dir: &Path,
 ) {
     match action {
-        MonitorAction::None => {}
+        MonitorAction::None => {
+            persist_changed_recovery_state(shared_state, recovery_cache_dir);
+        }
         MonitorAction::RestoreDisplayState { log_restore, clear_internal_after_restore } => {
             restore_display_state_locked(
                 shared_state,
                 log_restore,
                 clear_internal_after_restore,
             );
-            persist_recovery_state(shared_state, recovery_cache_dir);
+            persist_changed_recovery_state(shared_state, recovery_cache_dir);
         }
         MonitorAction::PrepareDisplayStateForSleep { log_restore } => {
             prepare_display_state_for_sleep_locked(shared_state, log_restore);
-            persist_recovery_state(shared_state, recovery_cache_dir);
+            persist_changed_recovery_state(shared_state, recovery_cache_dir);
         }
         MonitorAction::ResumePartialDim | MonitorAction::StartPartialDim => {
             start_partial_dim(shared_state, recovery_cache_dir);
@@ -66,9 +68,11 @@ pub(super) fn restore_display_state(
     shared_state: &SharedMonitorState,
     log_restore: bool,
     clear_internal_after_restore: bool,
+    recovery_cache_dir: &Path,
 ) {
     let _effects = lock_effects();
     restore_display_state_locked(shared_state, log_restore, clear_internal_after_restore);
+    persist_changed_recovery_state(shared_state, recovery_cache_dir);
 }
 
 fn restore_display_state_locked(
@@ -90,9 +94,11 @@ fn restore_display_state_locked(
 pub(super) fn prepare_display_state_for_sleep(
     shared_state: &SharedMonitorState,
     log_restore: bool,
+    recovery_cache_dir: &Path,
 ) {
     let _effects = lock_effects();
     prepare_display_state_for_sleep_locked(shared_state, log_restore);
+    persist_changed_recovery_state(shared_state, recovery_cache_dir);
 }
 
 fn prepare_display_state_for_sleep_locked(
@@ -830,6 +836,11 @@ mod tests {
             Some(pending_state.clone())
         );
 
+        // An atomic replacement would leave this hard link pointing to the old inode.
+        use std::os::unix::fs::MetadataExt;
+        let cache_file = cache_dir.join("state.bin");
+        let previous = cache_dir.join("previous.bin");
+        std::fs::hard_link(&cache_file, &previous).unwrap();
         let action = handle_fully_closed_locked(
             &mut shared_state.lock().unwrap(),
             std::time::Instant::now(),
@@ -838,6 +849,11 @@ mod tests {
         execute_monitor_action(&shared_state, action, &cache_dir);
         assert_eq!(EXTERNAL_RESTORE_IDS.with_borrow(Clone::clone), [3, 6, 2, 6]);
         assert_eq!(shared_state.lock().unwrap().external_display_state, Some(pending_state));
+
+        assert_eq!(
+            std::fs::metadata(&previous).unwrap().ino(),
+            std::fs::metadata(&cache_file).unwrap().ino()
+        );
 
         FAIL_EXTERNAL_RESTORE.set(false);
         let action = handle_fully_closed_locked(

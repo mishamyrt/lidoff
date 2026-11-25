@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use crate::recovery_state::RecoveryStateData;
 use lidoff_display::{ExternalDisplayState, InternalDisplayState, KeyboardBacklightState};
 
 pub(super) type SharedMonitorState = Arc<Mutex<MonitorState>>;
@@ -14,6 +15,7 @@ pub(super) enum LidState {
 
 #[derive(Debug)]
 pub(super) struct MonitorState {
+    pub(super) persisted_recovery: Option<RecoveryStateData>,
     pub(super) last_nonzero_brightness: f32,
     pub(super) internal_display_state: Option<InternalDisplayState>,
     pub(super) external_display_state: Option<ExternalDisplayState>,
@@ -43,6 +45,7 @@ pub(super) enum MonitorAction {
 impl MonitorState {
     pub(super) fn new() -> Self {
         Self {
+            persisted_recovery: Some(RecoveryStateData::default()),
             last_nonzero_brightness: -1.0,
             internal_display_state: None,
             external_display_state: None,

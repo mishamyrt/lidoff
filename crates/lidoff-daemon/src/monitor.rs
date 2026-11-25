@@ -13,7 +13,7 @@ use lidoff_lidsensor::LidSensor;
 use lidoff_power::start_power_observer;
 
 use self::effects::{execute_monitor_action, restore_display_state};
-use self::persistence::{persist_recovery_state, recover_state_if_needed};
+use self::persistence::recover_state_if_needed;
 use self::power_events::{handle_did_wake, handle_will_sleep, set_power_state};
 use self::state::{LidState, MonitorAction, MonitorState, lock_state};
 use self::transitions::{
@@ -118,7 +118,6 @@ pub(crate) fn run(config: &DaemonConfig, should_run: &AtomicBool) -> bool {
         thread::sleep(interval);
     };
 
-    restore_display_state(&shared_state, false, true);
-    persist_recovery_state(&shared_state, &config.recovery_cache_dir);
+    restore_display_state(&shared_state, false, true, &config.recovery_cache_dir);
     success
 }

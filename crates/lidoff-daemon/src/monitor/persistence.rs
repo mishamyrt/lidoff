@@ -38,11 +38,30 @@ pub(super) fn persist_recovery_state(
     shared_state: &SharedMonitorState,
     recovery_cache_dir: &Path,
 ) -> bool {
-    let recovery_state = {
-        let state = lock_state(shared_state);
-        recovery_state_data(&state)
-    };
-    persist_recovery_state_data(&recovery_state, recovery_cache_dir)
+    let recovery_state = recovery_state_data(&lock_state(shared_state));
+    write_recovery_state(shared_state, recovery_cache_dir, recovery_state)
+}
+
+pub(super) fn persist_changed_recovery_state(
+    shared_state: &SharedMonitorState,
+    recovery_cache_dir: &Path,
+) {
+    let state = lock_state(shared_state);
+    let snapshot = recovery_state_data(&state);
+    if state.persisted_recovery.as_ref() != Some(&snapshot) {
+        drop(state);
+        write_recovery_state(shared_state, recovery_cache_dir, snapshot);
+    }
+}
+
+fn write_recovery_state(
+    shared_state: &SharedMonitorState,
+    recovery_cache_dir: &Path,
+    recovery_state: RecoveryStateData,
+) -> bool {
+    let saved = persist_recovery_state_data(&recovery_state, recovery_cache_dir);
+    lock_state(shared_state).persisted_recovery = saved.then_some(recovery_state);
+    saved
 }
 
 pub(super) fn recover_state_if_needed(
@@ -56,10 +75,10 @@ pub(super) fn recover_state_if_needed(
     logging::info!("recovery state detected, attempting restore");
     {
         let mut state = lock_state(shared_state);
+        state.persisted_recovery = None;
         state.internal_display_state = recovery_state.internal_display_state;
         state.external_display_state = recovery_state.external_display_state;
         state.keyboard_backlight_state = recovery_state.keyboard_backlight_state;
     }
-    restore_display_state(shared_state, true, true);
-    persist_recovery_state(shared_state, recovery_cache_dir);
+    restore_display_state(shared_state, true, true, recovery_cache_dir);
 }

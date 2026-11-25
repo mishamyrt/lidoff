@@ -31,9 +31,7 @@ pub(super) fn execute_monitor_action(
     }
 
     let _effects = lock_effects();
-    if matches!(action, MonitorAction::StartPartialDim | MonitorAction::ResumePartialDim)
-        && lock_state(shared_state).system_sleeping
-    {
+    if lock_state(shared_state).system_sleeping {
         return;
     }
     execute_monitor_action_locked(shared_state, action, recovery_cache_dir);
@@ -865,19 +863,35 @@ mod tests {
     }
 
     #[test]
-    fn queued_dimming_does_not_run_while_sleeping() {
+    fn queued_actions_preserve_sleep_recovery_state() {
         let shared_state = Arc::new(Mutex::new(MonitorState::new()));
         shared_state.lock().unwrap().system_sleeping = true;
         let cache_dir =
             std::env::temp_dir().join(format!("lidoff-sleep-test-{}", std::process::id()));
 
-        for action in [MonitorAction::StartPartialDim, MonitorAction::ResumePartialDim] {
+        let saved = Some(lidoff_display::InternalDisplayState { brightness: 0.5 });
+        shared_state.lock().unwrap().internal_display_state = saved;
+        assert!(super::persist_recovery_state(&shared_state, &cache_dir));
+        ALLOW_BRIGHTNESS_WRITE.set(true);
+        for action in [
+            MonitorAction::StartPartialDim,
+            MonitorAction::ResumePartialDim,
+            MonitorAction::PrepareDisplayStateForSleep { log_restore: false },
+            MonitorAction::RestoreDisplayState {
+                log_restore: false,
+                clear_internal_after_restore: true,
+            },
+        ] {
             execute_monitor_action(&shared_state, action, &cache_dir);
         }
 
         assert_eq!(BRIGHTNESS_CALLS.get(), 0);
         assert!(!shared_state.lock().unwrap().caffeinate_active);
-        assert!(!cache_dir.exists());
+        assert_eq!(
+            crate::recovery_state::load(&cache_dir).unwrap().internal_display_state,
+            saved
+        );
+        std::fs::remove_dir_all(cache_dir).unwrap();
     }
 
     #[test]

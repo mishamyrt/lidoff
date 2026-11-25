@@ -22,10 +22,7 @@ uint8_t SkylightFinalize(void) {
         if (skylight_config_dirty) {
             CGError err =
                 CGCompleteDisplayConfiguration(skylight_config, kCGConfigureForSession);
-            if (err != kCGErrorSuccess) {
-                CGCancelDisplayConfiguration(skylight_config);
-                ok = 0;
-            }
+            ok = err == kCGErrorSuccess;
         } else {
             CGCancelDisplayConfiguration(skylight_config);
         }

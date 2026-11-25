@@ -3,6 +3,7 @@
 #include <stdbool.h>
 
 static int config_token;
+static bool config_open = false;
 static unsigned commits = 0;
 static unsigned cancels = 0;
 static CGError commit_result = kCGErrorSuccess;
@@ -10,6 +11,8 @@ static Boolean expected_enabled = 0;
 static bool contains_stale_display = false;
 
 static CGError beginConfiguration(CGDisplayConfigRef *config) {
+    assert(!config_open);
+    config_open = true;
     contains_stale_display = false;
     *config = (CGDisplayConfigRef)&config_token;
     return kCGErrorSuccess;
@@ -18,12 +21,16 @@ static CGError beginConfiguration(CGDisplayConfigRef *config) {
 static CGError completeConfiguration(CGDisplayConfigRef config, CGConfigureOption option) {
     assert(config == (CGDisplayConfigRef)&config_token);
     assert(option == kCGConfigureForSession);
+    assert(config_open);
+    config_open = false;
     commits++;
     return contains_stale_display ? kCGErrorFailure : commit_result;
 }
 
 static CGError cancelConfiguration(CGDisplayConfigRef config) {
     assert(config == (CGDisplayConfigRef)&config_token);
+    assert(config_open);
+    config_open = false;
     cancels++;
     return kCGErrorSuccess;
 }
@@ -68,14 +75,14 @@ int main(void) {
     commit_result = kCGErrorFailure;
     assert(SkylightRestoreFromState(display_ids, 3) == 0);
     assert(commits == 5);
-    assert(cancels == 4);
+    assert(cancels == 2);
 
     commit_result = kCGErrorSuccess;
     assert(SkylightRestoreFromState(display_ids, 3) == 2);
     assert(commits == 7);
 
     assert(SkylightRestoreFromState(&display_ids[1], 1) == 0);
-    assert(cancels == 6);
+    assert(cancels == 4);
     assert(SkylightRestoreFromState(NULL, 0) == 0);
     assert(SkylightRestoreFromState(NULL, 1) == 0);
     assert(commits == 7);
@@ -83,6 +90,6 @@ int main(void) {
     const CGDirectDisplayID mixed_ids[] = {6, 1, 2, 3};
     assert(SkylightRestoreFromState(mixed_ids, 4) == 2);
     assert(commits == 10);
-    assert(cancels == 8);
+    assert(cancels == 5);
     return 0;
 }

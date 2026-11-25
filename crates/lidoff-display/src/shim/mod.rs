@@ -8,8 +8,8 @@ unsafe extern "C" {
     fn CursorIsLocked() -> u8;
     fn CursorLock() -> u8;
     fn CursorUnlock() -> u8;
-    fn KeyboardBacklightGet() -> f32;
-    fn KeyboardBacklightSet(brightness: f32) -> u8;
+    fn KeyboardBacklightGet(keyboard_id: *mut u64, select_first: bool) -> f32;
+    fn KeyboardBacklightSet(keyboard_id: u64, brightness: f32) -> u8;
 }
 
 /// Returns the current internal display brightness level.
@@ -23,13 +23,13 @@ pub(crate) fn brightness_set(brightness: f32) -> bool {
 }
 
 /// Returns the current keyboard backlight brightness level.
-pub(crate) fn keyboard_backlight_get() -> f32 {
-    unsafe { KeyboardBacklightGet() }
+pub(crate) fn keyboard_backlight_get(keyboard_id: &mut u64, select_first: bool) -> f32 {
+    unsafe { KeyboardBacklightGet(keyboard_id, select_first) }
 }
 
 /// Sets the keyboard backlight brightness level.
-pub(crate) fn keyboard_backlight_set(brightness: f32) -> bool {
-    unsafe { KeyboardBacklightSet(brightness) != 0 }
+pub(crate) fn keyboard_backlight_set(keyboard_id: u64, brightness: f32) -> bool {
+    unsafe { KeyboardBacklightSet(keyboard_id, brightness) != 0 }
 }
 
 /// Disconnects mouse movement from the system cursor.

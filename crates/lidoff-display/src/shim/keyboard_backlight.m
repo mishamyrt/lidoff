@@ -47,35 +47,36 @@ static void releaseObject(id object) {
     }
 }
 
-static bool copyFirstKeyboardId(id client, unsigned long long *keyboard_id) {
+static uint64_t firstKeyboardId(id client) {
     SEL ids_selector = sel_registerName("copyKeyboardBacklightIDs");
     if (!class_getInstanceMethod(object_getClass(client), ids_selector)) {
-        *keyboard_id = 1;
-        return true;
+        return 1;
     }
 
     id ids = ((id (*)(id, SEL))objc_msgSend)(client, ids_selector);
     if (ids == nil) {
-        *keyboard_id = 1;
-        return true;
+        return 1;
     }
 
     NSUInteger count = ((NSUInteger (*)(id, SEL))objc_msgSend)(ids, sel_registerName("count"));
     if (count == 0) {
         releaseObject(ids);
-        *keyboard_id = 1;
-        return true;
+        return 1;
     }
 
     id number = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
         ids, sel_registerName("objectAtIndex:"), 0);
-    *keyboard_id = ((unsigned long long (*)(id, SEL))objc_msgSend)(
+    uint64_t keyboard_id = ((unsigned long long (*)(id, SEL))objc_msgSend)(
         number, sel_registerName("unsignedLongLongValue"));
     releaseObject(ids);
-    return true;
+    return keyboard_id;
 }
 
-float KeyboardBacklightGet(void) {
+float KeyboardBacklightGet(uint64_t *keyboard_id, bool select_first) {
+    if (keyboard_id == NULL) {
+        return -1.0f;
+    }
+
     // Rust callers do not provide a Cocoa autorelease pool.
     @autoreleasepool {
         id client = newKeyboardBrightnessClient();
@@ -83,10 +84,8 @@ float KeyboardBacklightGet(void) {
             return -1.0f;
         }
 
-        unsigned long long keyboard_id = 1;
-        if (!copyFirstKeyboardId(client, &keyboard_id)) {
-            releaseObject(client);
-            return -1.0f;
+        if (select_first) {
+            *keyboard_id = firstKeyboardId(client);
         }
 
         SEL brightness_selector = sel_registerName("brightnessForKeyboard:");
@@ -101,20 +100,20 @@ float KeyboardBacklightGet(void) {
         if (class_getInstanceMethod(object_getClass(client), is_dimmed_selector) &&
             class_getInstanceMethod(object_getClass(client), suspend_selector)) {
             BOOL is_dimmed = ((BOOL (*)(id, SEL, unsigned long long))objc_msgSend)(
-                client, is_dimmed_selector, keyboard_id);
+                client, is_dimmed_selector, *keyboard_id);
             if (is_dimmed) {
                 ((void (*)(id, SEL, BOOL, unsigned long long))objc_msgSend)(
-                    client, suspend_selector, (BOOL)1, keyboard_id);
+                    client, suspend_selector, (BOOL)1, *keyboard_id);
                 was_suspended = true;
             }
         }
 
         float brightness = ((float (*)(id, SEL, unsigned long long))objc_msgSend)(
-            client, brightness_selector, keyboard_id);
+            client, brightness_selector, *keyboard_id);
 
         if (was_suspended) {
             ((void (*)(id, SEL, BOOL, unsigned long long))objc_msgSend)(
-                client, suspend_selector, (BOOL)0, keyboard_id);
+                client, suspend_selector, (BOOL)0, *keyboard_id);
         }
 
         releaseObject(client);
@@ -142,7 +141,7 @@ static bool setKeyboardBrightness(id client,
     return false;
 }
 
-uint8_t KeyboardBacklightSet(float brightness) {
+uint8_t KeyboardBacklightSet(uint64_t keyboard_id, float brightness) {
     @autoreleasepool {
         if (brightness < 0.0f) {
             brightness = 0.0f;
@@ -156,36 +155,8 @@ uint8_t KeyboardBacklightSet(float brightness) {
             return 0;
         }
 
-        bool any_ok = false;
-        SEL ids_selector = sel_registerName("copyKeyboardBacklightIDs");
-        if (class_getInstanceMethod(object_getClass(client), ids_selector)) {
-            id ids = ((id (*)(id, SEL))objc_msgSend)(client, ids_selector);
-
-            if (ids != nil) {
-                NSUInteger count =
-                    ((NSUInteger (*)(id, SEL))objc_msgSend)(ids, sel_registerName("count"));
-
-                for (NSUInteger i = 0; i < count; i++) {
-                    id number = ((id (*)(id, SEL, NSUInteger))objc_msgSend)(
-                        ids, sel_registerName("objectAtIndex:"), i);
-                    unsigned long long keyboard_id =
-                        ((unsigned long long (*)(id, SEL))objc_msgSend)(
-                            number, sel_registerName("unsignedLongLongValue"));
-
-                    if (setKeyboardBrightness(client, keyboard_id, brightness)) {
-                        any_ok = true;
-                    }
-                }
-
-                releaseObject(ids);
-            }
-        }
-
-        if (!any_ok) {
-            any_ok = setKeyboardBrightness(client, 1, brightness);
-        }
-
+        bool ok = setKeyboardBrightness(client, keyboard_id, brightness);
         releaseObject(client);
-        return any_ok ? 1 : 0;
+        return ok ? 1 : 0;
     }
 }

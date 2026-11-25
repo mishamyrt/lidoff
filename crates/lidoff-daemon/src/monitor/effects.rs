@@ -4,7 +4,7 @@ use std::sync::{Mutex, MutexGuard};
 use lidoff_display::{
     Cursor, CursorError, ExternalDisplayDisableResult, ExternalDisplayError, ExternalDisplays,
     InternalDisplay, InternalDisplayError, InternalDisplayState, KeyboardBacklight,
-    KeyboardBacklightError, KeyboardBacklightState,
+    KeyboardBacklightError,
 };
 use lidoff_power::{Caffeinate, CaffeinateError};
 
@@ -351,36 +351,29 @@ fn capture_and_disable_keyboard_backlight_state(
     recovery_cache_dir: &Path,
 ) -> bool {
     let mut keyboard = KeyboardBacklight::new();
-    if lock_state(shared_state).keyboard_backlight_state.is_none() {
-        let current_state = match keyboard.get_state() {
-            Ok(state) => state,
-            Err(error) => {
-                logging::error!("failed to read keyboard backlight: {error}");
-                return false;
-            }
-        };
-
-        {
-            let mut state = lock_state(shared_state);
-            if state.keyboard_backlight_state.is_none() {
-                state.keyboard_backlight_state =
-                    Some(KeyboardBacklightState { brightness: current_state.brightness });
-            }
-        }
-
-        if !persist_recovery_state(shared_state, recovery_cache_dir) {
-            lock_state(shared_state).keyboard_backlight_state = None;
+    let saved = lock_state(shared_state).keyboard_backlight_state;
+    let current = match saved {
+        Some(state) => keyboard.get_state_for(state.keyboard_id),
+        None => keyboard.get_state(),
+    };
+    let current = match current {
+        Ok(state) => state,
+        Err(error) => {
+            logging::error!("failed to read keyboard backlight: {error}");
             return false;
         }
-        return handle_keyboard_backlight_disable_result(
-            keyboard.disable_from_state(current_state),
-        );
-    }
-
-    if keyboard.is_disabled() || !persist_recovery_state(shared_state, recovery_cache_dir) {
+    };
+    if saved.is_some() && current.brightness == 0.0 {
         return false;
     }
-    handle_keyboard_backlight_disable_result(keyboard.disable())
+    if saved.is_none() {
+        lock_state(shared_state).keyboard_backlight_state = Some(current);
+    }
+    if !persist_recovery_state(shared_state, recovery_cache_dir) {
+        lock_state(shared_state).keyboard_backlight_state = saved;
+        return false;
+    }
+    handle_keyboard_backlight_disable_result(keyboard.disable_from_state(current))
 }
 
 fn handle_keyboard_backlight_disable_result(
@@ -524,12 +517,20 @@ mod tests {
     }
 
     #[unsafe(export_name = "KeyboardBacklightGet")]
-    extern "C" fn keyboard_backlight_get() -> f32 {
+    extern "C" fn keyboard_backlight_get(keyboard_id: *mut u64, select_first: bool) -> f32 {
+        if select_first {
+            unsafe {
+                *keyboard_id = 7;
+            }
+        } else {
+            assert_eq!(unsafe { *keyboard_id }, 7);
+        }
         KEYBOARD_BRIGHTNESS.get()
     }
 
     #[unsafe(export_name = "KeyboardBacklightSet")]
-    extern "C" fn keyboard_backlight_set(brightness: f32) -> u8 {
+    extern "C" fn keyboard_backlight_set(keyboard_id: u64, brightness: f32) -> u8 {
+        assert_eq!(keyboard_id, 7);
         if FAIL_KEYBOARD_WRITE.get() {
             return 0;
         }
@@ -615,7 +616,7 @@ mod tests {
         worker.join().unwrap();
         assert_eq!(
             shared_state.lock().unwrap().keyboard_backlight_state,
-            Some(lidoff_display::KeyboardBacklightState { brightness: 0.6 })
+            Some(lidoff_display::KeyboardBacklightState { keyboard_id: 7, brightness: 0.6 })
         );
         std::fs::remove_dir_all(cache_dir).unwrap();
     }
@@ -626,11 +627,11 @@ mod tests {
         use lidoff_display::KeyboardBacklightState;
 
         let shared_state = Arc::new(Mutex::new(MonitorState::new()));
-        let saved = Some(KeyboardBacklightState { brightness: 0.6 });
+        let saved = Some(KeyboardBacklightState { keyboard_id: 7, brightness: 0.6 });
         let cache_dir = std::env::temp_dir()
             .join(format!("lidoff-keyboard-write-retry-{}", std::process::id()));
         shared_state.lock().unwrap().keyboard_backlight_state = saved;
-        KEYBOARD_BRIGHTNESS.set(-1.0);
+        KEYBOARD_BRIGHTNESS.set(0.25);
         FAIL_KEYBOARD_WRITE.set(true);
         assert!(!capture_and_disable_keyboard_backlight_state(&shared_state, &cache_dir));
         assert_eq!(shared_state.lock().unwrap().keyboard_backlight_state, saved);
@@ -697,7 +698,7 @@ mod tests {
                 let mut state = shared_state.lock().unwrap();
                 state.internal_display_state = Some(InternalDisplayState { brightness: 0.5 });
                 state.keyboard_backlight_state =
-                    Some(KeyboardBacklightState { brightness: 0.6 });
+                    Some(KeyboardBacklightState { keyboard_id: 7, brightness: 0.6 });
                 state.caffeinate_active = true;
             }
             let cache_dir = std::env::temp_dir()
@@ -744,7 +745,7 @@ mod tests {
                 pending.internal_display_state =
                     Some(InternalDisplayState { brightness: 0.5 });
                 pending.keyboard_backlight_state =
-                    Some(KeyboardBacklightState { brightness: 0.6 });
+                    Some(KeyboardBacklightState { keyboard_id: 7, brightness: 0.6 });
             }
             let shared_state = Arc::new(Mutex::new(MonitorState::new()));
             {
@@ -794,7 +795,7 @@ mod tests {
         CHECK_RECOVERY_CACHE.set(Some(cache_dir.clone()));
         execute_monitor_action(&shared_state, MonitorAction::ResumePartialDim, &cache_dir);
 
-        let saved_state = Some(KeyboardBacklightState { brightness: 0.6 });
+        let saved_state = Some(KeyboardBacklightState { keyboard_id: 7, brightness: 0.6 });
         assert_eq!(KEYBOARD_BRIGHTNESS.get(), 0.0);
         assert_eq!(shared_state.lock().unwrap().keyboard_backlight_state, saved_state);
         assert_eq!(

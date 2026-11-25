@@ -215,7 +215,8 @@ mod tests {
     #[test]
     fn open_with_pending_keyboard_backlight_requires_restore() {
         let mut state = MonitorState::new();
-        state.keyboard_backlight_state = Some(KeyboardBacklightState { brightness: 0.42 });
+        state.keyboard_backlight_state =
+            Some(KeyboardBacklightState { keyboard_id: 7, brightness: 0.42 });
 
         assert!(should_restore_on_open(&state));
     }

@@ -13,6 +13,7 @@ pub struct KeyboardBacklight {
 
 #[derive(Debug, Clone, Copy, PartialEq, Archive, Serialize, Deserialize)]
 pub struct KeyboardBacklightState {
+    pub keyboard_id: u64,
     pub brightness: f32,
 }
 
@@ -34,34 +35,42 @@ impl KeyboardBacklight {
     }
 
     pub fn is_disabled(&mut self) -> bool {
-        keyboard_backlight_get() == 0.0
+        self.get_state().is_ok_and(|state| state.brightness == 0.0)
     }
 
     pub fn disable(&mut self) -> Result<(), KeyboardBacklightError> {
-        if self.is_disabled() {
-            return Err(KeyboardBacklightError::AlreadyDisabled);
-        }
-
-        if !keyboard_backlight_set(0.0) {
-            return Err(KeyboardBacklightError::BrightnessFailed);
-        }
-        Ok(())
+        let state = self.get_state()?;
+        self.disable_from_state(state)
     }
 
     pub fn get_state(&mut self) -> Result<KeyboardBacklightState, KeyboardBacklightError> {
-        let brightness = keyboard_backlight_get();
+        Self::read_state(None)
+    }
+
+    pub fn get_state_for(
+        &mut self,
+        keyboard_id: u64,
+    ) -> Result<KeyboardBacklightState, KeyboardBacklightError> {
+        Self::read_state(Some(keyboard_id))
+    }
+
+    fn read_state(
+        target: Option<u64>,
+    ) -> Result<KeyboardBacklightState, KeyboardBacklightError> {
+        let mut keyboard_id = target.unwrap_or_default();
+        let brightness = keyboard_backlight_get(&mut keyboard_id, target.is_none());
         if brightness < 0.0 {
             return Err(KeyboardBacklightError::GetBrightnessFailed);
         }
 
-        Ok(KeyboardBacklightState { brightness })
+        Ok(KeyboardBacklightState { keyboard_id, brightness })
     }
 
     pub fn restore_state(
         &mut self,
         state: &KeyboardBacklightState,
     ) -> Result<(), KeyboardBacklightError> {
-        if !keyboard_backlight_set(state.brightness.clamp(0.0, 1.0)) {
+        if !keyboard_backlight_set(state.keyboard_id, state.brightness.clamp(0.0, 1.0)) {
             return Err(KeyboardBacklightError::BrightnessFailed);
         }
 
@@ -76,7 +85,7 @@ impl KeyboardBacklight {
             return Err(KeyboardBacklightError::AlreadyDisabled);
         }
 
-        if !keyboard_backlight_set(0.0) {
+        if !keyboard_backlight_set(state.keyboard_id, 0.0) {
             return Err(KeyboardBacklightError::BrightnessFailed);
         }
 

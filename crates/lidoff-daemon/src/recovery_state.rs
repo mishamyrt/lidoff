@@ -10,6 +10,7 @@ use rkyv::{Archive, Deserialize, Serialize, rancor::Error, util::AlignedVec};
 
 use crate::logging;
 
+const RECOVERY_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/2");
 const RECOVERY_STATE_FILE: &str = "state.bin";
 const LEGACY_RECOVERY_STATE_FILE: &str = "state.plist";
 
@@ -139,7 +140,7 @@ fn encode_state(
     boot_session: Option<&str>,
 ) -> Result<AlignedVec, Error> {
     rkyv::to_bytes::<Error>(&PersistedState {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: RECOVERY_VERSION.to_owned(),
         boot_session_uuid: boot_session.map(str::to_owned),
         recovery_state: recovery_state.clone(),
     })
@@ -148,7 +149,7 @@ fn encode_state(
 fn decode_state(bytes: &[u8], boot_session: Option<&str>) -> io::Result<RecoveryStateData> {
     let state = rkyv::from_bytes::<PersistedState, Error>(bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-    if state.version != env!("CARGO_PKG_VERSION") {
+    if state.version != RECOVERY_VERSION {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unsupported recovery state version {}", state.version),
@@ -226,7 +227,10 @@ mod tests {
             external_display_state: Some(ExternalDisplayState {
                 skylight_display_ids: vec![2, 5].into(),
             }),
-            keyboard_backlight_state: Some(KeyboardBacklightState { brightness: 0.65 }),
+            keyboard_backlight_state: Some(KeyboardBacklightState {
+                keyboard_id: 7,
+                brightness: 0.65,
+            }),
         };
 
         let encoded = encode_state(&recovery_state, Some("boot-a")).unwrap();
@@ -263,7 +267,10 @@ mod tests {
             external_display_state: Some(ExternalDisplayState {
                 skylight_display_ids: vec![11].into(),
             }),
-            keyboard_backlight_state: Some(KeyboardBacklightState { brightness: 0.84 }),
+            keyboard_backlight_state: Some(KeyboardBacklightState {
+                keyboard_id: 7,
+                brightness: 0.84,
+            }),
         };
 
         save_at_cache_dir(temp.path(), &recovery_state).unwrap();

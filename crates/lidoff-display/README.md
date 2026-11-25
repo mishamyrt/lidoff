@@ -8,6 +8,7 @@ This crate wraps the native C shims for internal display brightness, external di
 - Controllers are marked non-thread-safe because the underlying macOS APIs and shim state are process-global.
 - Capture external display IDs with `get_state()` and persist them before calling `disable_from_state()`. Its result identifies successfully disabled displays, so partial failures can be restored safely.
 - Display state types implement `Serialize`/`Deserialize` because `lidoff-daemon` persists them for recovery.
+- Keyboard dimming captures the first backlight reported by CoreBrightness and uses its saved ID for retries and restoration.
 - Cursor locking uses CoreGraphics mouse-cursor association, so it works with any pointing device.
 
 ## Example

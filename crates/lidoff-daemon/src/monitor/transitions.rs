@@ -7,6 +7,8 @@ use super::{
     MONITOR_POST_OPEN_RESTORE_SECONDS, MONITOR_POST_WAKE_GRACE_SECONDS,
 };
 
+const PARTIAL_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
 pub(super) fn lid_state_for_angle(angle: u32, threshold: u32) -> LidState {
     if angle < MONITOR_FULL_CLOSE_ANGLE {
         return LidState::FullyClosed;
@@ -22,6 +24,7 @@ pub(super) fn handle_fully_closed_locked(
     now: Instant,
     state_changed: bool,
 ) -> MonitorAction {
+    state.last_partial_check_at = None;
     state.last_full_close_at = Some(now);
     state.awaiting_open_after_full_close = true;
     state.below_threshold_streak = 0;
@@ -47,8 +50,15 @@ pub(super) fn handle_partially_closed_locked(
         return MonitorAction::None;
     }
 
+    if state.last_lid_state == Some(LidState::PartiallyClosed)
+        && since(state.last_partial_check_at, now) < PARTIAL_CHECK_INTERVAL
+    {
+        return MonitorAction::None;
+    }
+
     if state.internal_display_state.is_some() || state.keyboard_backlight_state.is_some() {
         state.below_threshold_streak = 0;
+        state.last_partial_check_at = Some(now);
         return MonitorAction::ResumePartialDim;
     }
 
@@ -61,6 +71,8 @@ pub(super) fn handle_partially_closed_locked(
     }
 
     if state.below_threshold_streak >= MONITOR_PARTIAL_STABILITY_SAMPLES {
+        state.last_partial_check_at = Some(now);
+        state.below_threshold_streak = 0;
         return MonitorAction::StartPartialDim;
     }
 
@@ -87,6 +99,7 @@ pub(super) fn handle_open_locked(
     state_changed: bool,
 ) -> MonitorAction {
     state.below_threshold_streak = 0;
+    state.last_partial_check_at = None;
     let opening_after_full_close = state.awaiting_open_after_full_close;
     state.awaiting_open_after_full_close = false;
     if state_changed {
@@ -140,6 +153,33 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::super::state::{LidState, MonitorState};
+
+    #[test]
+    fn stable_partial_lid_checks_devices_periodically_and_restores_immediately_on_open() {
+        use super::{MonitorAction, PARTIAL_CHECK_INTERVAL, handle_partially_closed_locked};
+        let mut state = MonitorState::new();
+        let now = Instant::now();
+        assert_eq!(handle_partially_closed_locked(&mut state, 15, now), MonitorAction::None);
+        state.last_lid_state = Some(LidState::PartiallyClosed);
+        assert_eq!(
+            handle_partially_closed_locked(&mut state, 15, now),
+            MonitorAction::StartPartialDim
+        );
+        state.internal_display_state = Some(InternalDisplayState { brightness: 0.5 });
+        assert_eq!(
+            handle_partially_closed_locked(&mut state, 15, now + Duration::from_millis(300)),
+            MonitorAction::None
+        );
+        let next = now + PARTIAL_CHECK_INTERVAL;
+        assert_eq!(
+            handle_partially_closed_locked(&mut state, 15, next),
+            MonitorAction::ResumePartialDim
+        );
+        assert!(matches!(
+            handle_open_locked(&mut state, next, true),
+            MonitorAction::RestoreDisplayState { .. }
+        ));
+    }
 
     #[test]
     fn lid_state_tracks_ranges() {
